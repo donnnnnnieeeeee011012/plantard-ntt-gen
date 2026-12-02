@@ -2,4 +2,5 @@
 /generator/__pycache__/
 /generator/venv
 /generator/code.jinc
-/generator/code.s*.zip
+/generator/code.s
+*.zip
