@@ -69,7 +69,7 @@ int32_t freeze(int32_t a) {
 }
 
 int32_t plantard_reduce(int64_t a) {
-    int64_t t = (int64_t)a * PLAN_QINV;
+    int64_t t = (int64_t)((uint64_t)a * (uint64_t)PLAN_QINV);
     t = ((t >> 32) + (1LL << 8)) * 8380417;
     return (int32_t)(t >> 32);
 }

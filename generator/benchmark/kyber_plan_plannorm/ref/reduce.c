@@ -23,7 +23,7 @@ int16_t montgomery_reduce(int32_t a)
 }
 
 int16_t plantard_reduce(int32_t a) {
-    int32_t t = (int32_t)a * PLAN_QINV;
+    int32_t t = (int32_t)((uint32_t)a * (uint32_t)PLAN_QINV);
     t = ((t >> 16) + (1LL << 3)) * 3329;
     return (int16_t)(t >> 16);
 }
