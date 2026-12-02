@@ -1,0 +1,5 @@
+/mutation/ntt_test
+/generator/__pycache__/
+/generator/venv
+/generator/code.jinc
+/generator/code.s*.zip

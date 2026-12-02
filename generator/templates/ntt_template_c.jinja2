@@ -1,0 +1,181 @@
+#include <stdint.h>
+
+#define N            {{n}}
+#define Q            {{q}}
+#define PLAN_ALPHA   {{plan_alpha}}
+#define PLAN_ENLARGE (1 << {{plan_alpha}})
+{% if L == 64 %}
+{% set ni = n_inv % (2**128) %}
+static const __int128 N_INV = ((__int128)(uint64_t){{ ni | shr(64) }}ULL << 64)
+                             | (__int128)(uint64_t){{ ni | band(0xFFFFFFFFFFFFFFFF) }}ULL;
+{% else %}
+static const int{{ 2*L }}_t N_INV = {{ n_inv }};
+{% endif %}
+
+
+{% if L == 64 %}
+static const __int128 zetas[{{ n_hat }}] = {
+{% for i in range(n_hat) %}
+{% if i % 4 == 0 %}  {% endif -%}
+{% set zu = zetas[i] % (2**128) -%}
+((__int128)(uint64_t){{ zu | shr(64) }}ULL << 64) | (__int128)(uint64_t){{ zu | band(0xFFFFFFFFFFFFFFFF) }}ULL
+{%- if i < n_hat - 1 %}, {% endif -%}
+{%- if (i + 1) % 4 == 0 and i < n_hat - 1 %}
+
+{% endif -%}
+{%- endfor %}
+};
+{% else %}
+static const int{{ 2*L }}_t zetas[{{ n_hat }}] = {
+{% for i in range(n_hat) %}
+{% if i % 8 == 0 %}  {% endif -%}
+{{- zetas[i] -}}
+{%- if i < n_hat - 1 %}, {% endif -%}
+{%- if (i + 1) % 8 == 0 and i < n_hat - 1 %}
+
+{% endif -%}
+{%- endfor %}
+};
+{% endif %}
+
+
+{% if L == 64 %}
+static inline int64_t plantard_mul_reduce(int64_t a, __int128 b) {
+     __int128 t = (__int128)((unsigned __int128)(__int128)a * (unsigned __int128)b);
+{% else %}
+static inline int{{ L }}_t plantard_mul_reduce(int{{ L }}_t a, int{{ 2*L }}_t b) {
+    int{{ 2*L }}_t t = (int{{ 2*L }}_t)((uint{{ 2*L }}_t)(int{{ 2*L }}_t)a * (uint{{ 2*L }}_t)b);
+{% endif %}
+    t = ((t >> {{ L }}) + (1LL << {{ plan_alpha }})) * {{ q }};
+{% if L == 64 %}
+    return (int64_t)(t >> {{ L }});
+{% else %}
+    return (int{{ L }}_t)(t >> {{ L }});
+{% endif %}
+}
+
+
+{% for i in range(num_layers) %}
+// Automatically generated NTT Layer {{ i+1 }}
+static void ntt_{{ i+1 }}(int{{ L }}_t rp[N]) {
+    int len, start, j, cmp, offset, k;
+    int{{ L }}_t a_j, a_jlen, t;
+    {% if L == 64 %}
+    __int128 zeta;
+    {% else %}
+    int{{ 2*L }}_t zeta;
+    {% endif %}
+    {% if i < num_layers - 1 and (ntt_strategy['reduction_map'][i+1][0] == 1 or ntt_strategy['reduction_map'][i+1][1] == 1) %}
+    {% if L == 64 %}
+    __int128 zeta_reduce = zetas[0];
+    {% else %}
+    int{{ 2*L }}_t zeta_reduce = zetas[0];
+    {% endif %}
+    {% endif %}
+
+    len = 1 << {{num_layers - i - 1 + final_poly_degree.bit_length() - 1}};
+    k = {% if i == 0 %}0{% else %}{{ 2**i - 1 }}{% endif %};
+    start = 0;
+
+    while (start < N) {
+        k += 1;
+        zeta = zetas[k];
+
+        j = start;
+        cmp = start + len;
+
+        while (j < cmp) {
+            offset = j + len;
+            t = rp[offset];
+            t = plantard_mul_reduce(t, zeta);
+            a_j = rp[j];
+            a_jlen = a_j - t;
+            {% if i < num_layers - 1 and (ntt_strategy['reduction_map'][i+1][0] == 1 or ntt_strategy['reduction_map'][i+1][1] == 1) %}
+            a_jlen = plantard_mul_reduce(a_jlen, zeta_reduce);
+            {% endif %}
+            rp[offset] = a_jlen;
+            t += a_j;
+            {% if i < num_layers - 1 and (ntt_strategy['reduction_map'][i+1][0] == 1 or ntt_strategy['reduction_map'][i+1][1] == 1) %}
+            t = plantard_mul_reduce(t, zeta_reduce);
+            {% endif %}
+            rp[j] = t;
+            j += 1;
+        }
+        start = j + len;
+    }
+}
+{% endfor %}
+
+void ntt(int{{ L }}_t rp[N]) {
+{% for i in range(num_layers) %}
+    ntt_{{ i+1 }}(rp);
+{% endfor %}
+}
+
+
+{% for i in range(num_layers) %}
+// Automatically generated INVNTT Layer {{ i+1 }}
+static void invntt_{{ i+1 }}(int{{ L }}_t rp[N]) {
+    int len, start, j, cmp, offset, k;
+    int{{ L }}_t a_j, a_jlen, t;
+    {% if L == 64 %}
+    __int128 zeta;
+    {% else %}
+    int{{ 2*L }}_t zeta;
+    {% endif %}
+    {% if i < num_layers - 1 and (intt_strategy['reduction_map'][i+1][0] == 1 or intt_strategy['reduction_map'][i+1][1] == 1) %}
+    {% if L == 64 %}
+    __int128 zeta_reduce = zetas[0];
+    {% else %}
+    int{{ 2*L }}_t zeta_reduce = zetas[0];
+    {% endif %}
+    {% endif %}
+
+    len = {{ final_poly_degree }} << {{ i }};
+    k = {{ (2 ** (num_layers - i)) - 1 }};
+    start = 0;
+
+    while (start < N) {
+        zeta = zetas[k];
+        zeta = -zeta;
+        k -= 1;
+
+        j = start;
+        cmp = start + len;
+
+        while (j < cmp) {
+            offset = j + len;
+            a_jlen = rp[offset];
+            a_j = rp[j];
+            t = a_j + a_jlen;
+            {% if i < num_layers - 1 and (intt_strategy['reduction_map'][i+1][0] == 1 or intt_strategy['reduction_map'][i+1][1] == 1) %}
+            t = plantard_mul_reduce(t, zeta_reduce);
+            {% endif %}
+            rp[j] = t;
+            a_jlen = a_j - rp[offset];
+            a_jlen = plantard_mul_reduce(a_jlen, zeta);
+            rp[offset] = a_jlen;
+            j += 1;
+        }
+        start = j + len;
+    }
+}
+{% endfor %}
+
+static void ntt_scale(int{{ L }}_t rp[N]) {
+    {% if L == 64 %}
+    __int128 zeta_ninv = N_INV;
+    {% else %}
+    int{{ 2*L }}_t zeta_ninv = N_INV;
+    {% endif %}
+    for (int j = 0; j < N; j++) {
+        rp[j] = plantard_mul_reduce(rp[j], zeta_ninv);
+    }
+}
+
+void invntt(int{{ L }}_t rp[N]) {
+{% for i in range(num_layers) %}
+    invntt_{{ i+1 }}(rp);
+{% endfor %}
+    ntt_scale(rp);
+}

@@ -1,0 +1,194 @@
+// Auto-generated NTT code
+
+param int N = {{n}};
+param int Q = {{q}};
+param int PLANTARD_QINV  = {{plan_qinv}};
+param int PLAN_ENLARGE = 1 << {{plan_alpha}};
+param int L = {{L}};
+param int N_INV = {{n_inv}};
+
+// Plantard reduction implementation
+export
+fn plantard_mul_reduce(reg u{{L}} a, reg u{{2*L}} b) -> reg u{{L}} {
+  reg u{{2*L}} temp, ad, bd;
+  reg u{{2*L}} result;
+  reg u{{L}} r;
+
+  ad = ({{2*L}}s) a;
+  bd = ({{2*L}}s) b;
+  temp = ad * bd;
+
+  temp >>s = L;
+
+  result = temp;
+  result += PLAN_ENLARGE;
+  result *= Q;
+
+  result >>s = L;
+  r = ({{L}}s) result;
+
+  return r;
+}
+
+// Root of unity table precomputation
+u{{2*L}}[{{n_hat}}] zetas = {
+{% for i in range(n_hat) %}
+{% if i % 8 == 0 %}
+  {% endif -%}
+{{- zetas[i] -}}
+{%- if i < n_hat - 1 %}, {% endif -%}
+{%- if (i + 1) % 8 == 0 and i < n_hat - 1 %}
+
+{% endif -%}
+{%- endfor %}
+};
+
+
+{% for i in range(num_layers)%}
+// Automatically generated NTT Layer {{i+1}}
+export
+fn ntt_{{i + 1}}(reg ptr u{{L}}[N] rp) -> reg ptr u{{L}}[N] {
+  reg u64 len, start, j, cmp, offset, k;
+
+  reg u{{L}} a_j, a_jlen, t;
+  reg u{{2*L}} zeta;
+
+  reg ptr u{{2*L}}[{{n_hat}}] zeta_temp;
+  
+  zeta_temp = zetas;
+  {% if i < num_layers - 1 and (ntt_strategy['reduction_map'][i+1][0] == 1 or ntt_strategy['reduction_map'][i+1][1] == 1) %}
+  reg u{{2*L}} zeta_reduce;
+  zeta_reduce = zeta_temp[0];
+  {% endif %}
+  len = 1 << {{num_layers - i - 1 + final_poly_degree.bit_length() - 1}};
+  k = {% if i == 0 %}0{% else %}{{2**i - 1}}{% endif %};
+  start = 0;
+
+  while (start < {{n}}) {
+    k += 1;
+    zeta = zeta_temp[(int)k];
+    
+    j = start;
+    cmp = start + len;
+    
+    while (j < cmp) {
+      offset = j;
+      offset += len;
+      t = rp[(int)offset];
+
+      t = plantard_mul_reduce(t,zeta);
+
+      a_j = rp[(int)j];
+      a_jlen = a_j;
+      a_jlen -= t;
+      {% if i < num_layers - 1 and (ntt_strategy['reduction_map'][i+1][0] == 1 or ntt_strategy['reduction_map'][i+1][1] == 1) %}
+      a_jlen = plantard_mul_reduce(a_jlen, zeta_reduce);
+      {% endif %}
+      rp[(int)offset] = a_jlen;
+      t += a_j;
+      {% if i < num_layers - 1 and (ntt_strategy['reduction_map'][i+1][0] == 1 or ntt_strategy['reduction_map'][i+1][1] == 1) %}
+      t = plantard_mul_reduce(t, zeta_reduce);
+      {% endif %}
+      rp[(int)j] = t;
+      j += 1;
+    }
+    start = j;
+    start += len;
+  }
+  return rp;
+}
+
+{% endfor %}
+
+export
+fn ntt(reg ptr u{{L}}[N] rp) -> reg ptr u{{L}}[N] {
+{% for i in range(num_layers) %}
+  rp = ntt_{{i + 1}}(rp);
+{% endfor %}
+  
+  return rp;
+}
+
+{% for i in range(num_layers)%}
+// Automatically generated INVNTT Layer {{i+1}}
+export
+fn invntt_{{i + 1}}(reg ptr u{{L}}[N] rp) -> reg ptr u{{L}}[N] {
+  reg u64 len, start, j, cmp, offset, k;
+
+  reg u{{L}} a_j, a_jlen, t;
+  reg u{{2*L}} zeta;
+
+  reg ptr u{{2*L}}[{{n_hat}}] zeta_temp;
+  
+  zeta_temp = zetas;
+  {% if i < num_layers - 1 and (intt_strategy['reduction_map'][i+1][0] == 1 or intt_strategy['reduction_map'][i+1][1] == 1) %}
+  reg u{{2*L}} zeta_reduce;
+  zeta_reduce = zeta_temp[0];
+  {% endif %}
+  len = {{final_poly_degree}} << {{i}};
+  k = {{(2 ** (num_layers - i)) - 1}};
+  start = 0;
+
+  while (start < {{n}}) {
+    zeta = zeta_temp[(int)k];
+    zeta = -zeta;
+    k -= 1;
+    
+    j = start;
+    cmp = start + len;
+    
+    while (j < cmp) {
+      offset = j;
+      offset += len;
+      
+      a_jlen = rp[(int)offset];
+      a_j = rp[(int)j];
+      
+      t = a_j; 
+      t += a_jlen;
+      {% if i < num_layers - 1 and (intt_strategy['reduction_map'][i+1][0] == 1 or intt_strategy['reduction_map'][i+1][1] == 1) %}
+      t = plantard_mul_reduce(t, zeta_reduce);
+      {% endif %}
+      rp[(int)j] = t;
+      
+      a_jlen = a_j;
+      a_jlen -= rp[(int)offset];
+      a_jlen = plantard_mul_reduce(a_jlen, zeta);
+      rp[(int)offset] = a_jlen;
+      
+      j += 1;
+    }
+    start = j;
+    start += len;
+  }
+  return rp;
+}
+
+{% endfor %}
+
+// Final multiplication by N^(-1) after all INVNTT layers
+export
+fn ntt_scale(reg ptr u{{L}}[N] rp) -> reg ptr u{{L}}[N] {
+  inline int j;
+  reg u{{L}} t;
+  reg u{{2*L}} zeta_ninv;
+  
+  zeta_ninv = N_INV;
+  
+  for j=0 to {{n}} {
+    t = rp[j];
+    t = plantard_mul_reduce(t, zeta_ninv);
+    rp[j] = t;
+  }
+  
+  return rp;
+}
+
+export
+fn invntt(reg ptr u{{L}}[N] rp) -> reg ptr u{{L}}[N] {
+{% for i in range(num_layers) %}
+  rp = invntt_{{i + 1}}(rp);
+{% endfor %}
+  rp = ntt_scale(rp);
+  return rp;
+}
